@@ -11,6 +11,10 @@ impl Type<Rqlite> for str {
     fn type_info() -> RqliteTypeInfo {
         RqliteTypeInfo(DataType::Text)
     }
+
+    fn compatible(ty: &RqliteTypeInfo) -> bool {
+        matches!(ty.0, DataType::Text | DataType::Numeric)
+    }
 }
 
 impl<'q> Encode<'q, Rqlite> for &'q str {
@@ -32,6 +36,10 @@ impl<'r> Decode<'r, Rqlite> for &'r str {
 impl Type<Rqlite> for Box<str> {
     fn type_info() -> RqliteTypeInfo {
         <&str as Type<Rqlite>>::type_info()
+    }
+
+    fn compatible(ty: &RqliteTypeInfo) -> bool {
+        <str as Type<Rqlite>>::compatible(ty)
     }
 }
 
@@ -58,6 +66,10 @@ impl Decode<'_, Rqlite> for Box<str> {
 impl Type<Rqlite> for String {
     fn type_info() -> RqliteTypeInfo {
         <&str as Type<Rqlite>>::type_info()
+    }
+
+    fn compatible(ty: &RqliteTypeInfo) -> bool {
+        <str as Type<Rqlite>>::compatible(ty)
     }
 }
 

@@ -16,6 +16,8 @@ use sqlx_core::ext::ustr::UStr;
 use sqlx_core::try_stream;
 use sqlx_core::Either;
 use sqlx_core::HashMap;
+use std::borrow::Cow;
+use std::collections::HashMap as StdHashMap;
 use std::sync::Arc;
 
 // This overflows at execution time in SQLite, which makes rqlite abort the batch and roll it back.
@@ -28,6 +30,7 @@ fn map_type_info(ty: rqlite::types::Type) -> RqliteTypeInfo {
         rqlite::types::Type::Real => DataType::Float,
         rqlite::types::Type::Text => DataType::Text,
         rqlite::types::Type::Blob => DataType::Blob,
+        rqlite::types::Type::Numeric => DataType::Numeric,
         #[cfg(feature = "chrono")]
         rqlite::types::Type::Date => DataType::Datetime,
     };
@@ -128,7 +131,7 @@ fn statement_starts_with(sql: &str, prefixes: &[&str]) -> bool {
 }
 
 fn statement_is_read_only(sql: &str) -> bool {
-    statement_starts_with(sql, &["SELECT", "PRAGMA", "EXPLAIN"])
+    statement_starts_with(sql, &["SELECT", "PRAGMA", "EXPLAIN", "WITH", "VALUES"])
 }
 
 fn statement_is_transaction_control(sql: &str) -> bool {
@@ -136,6 +139,131 @@ fn statement_is_transaction_control(sql: &str) -> bool {
         sql,
         &["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"],
     )
+}
+
+fn statement_returns_rows(sql: &str) -> bool {
+    statement_is_read_only(sql)
+        || sql
+            .trim_start()
+            .to_ascii_uppercase()
+            .contains(" RETURNING ")
+}
+
+fn trim_trailing_semicolons(sql: &str) -> &str {
+    sql.trim_end().trim_end_matches(';').trim_end()
+}
+
+fn describe_query_sql(sql: &str) -> Cow<'_, str> {
+    if statement_starts_with(sql, &["SELECT", "WITH", "VALUES"]) {
+        Cow::Owned(format!(
+            "SELECT * FROM ({}) AS _sqlx_rqlite_describe LIMIT 0",
+            trim_trailing_semicolons(sql)
+        ))
+    } else {
+        Cow::Borrowed(sql)
+    }
+}
+
+fn count_bind_parameters(sql: &str) -> usize {
+    let bytes = sql.as_bytes();
+    let mut index = 0;
+    let mut next_bind_index = 1usize;
+    let mut max_bind_index = 0usize;
+    let mut named = StdHashMap::<String, usize>::new();
+
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\'' => {
+                index += 1;
+                while index < bytes.len() {
+                    if bytes[index] == b'\'' {
+                        index += 1;
+                        if index < bytes.len() && bytes[index] == b'\'' {
+                            index += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            b'"' => {
+                index += 1;
+                while index < bytes.len() {
+                    if bytes[index] == b'"' {
+                        index += 1;
+                        if index < bytes.len() && bytes[index] == b'"' {
+                            index += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            b'-' if index + 1 < bytes.len() && bytes[index + 1] == b'-' => {
+                index += 2;
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'/' if index + 1 < bytes.len() && bytes[index + 1] == b'*' => {
+                index += 2;
+                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                {
+                    index += 1;
+                }
+                index = (index + 2).min(bytes.len());
+            }
+            b'?' => {
+                index += 1;
+                let start = index;
+                while index < bytes.len() && bytes[index].is_ascii_digit() {
+                    index += 1;
+                }
+
+                if start == index {
+                    max_bind_index = max_bind_index.max(next_bind_index);
+                    next_bind_index += 1;
+                } else if let Ok(number) = sql[start..index].parse::<usize>() {
+                    max_bind_index = max_bind_index.max(number);
+                    next_bind_index = next_bind_index.max(number + 1);
+                }
+            }
+            b':' | b'@' | b'$' => {
+                if index + 1 < bytes.len() && is_bind_identifier_start(bytes[index + 1]) {
+                    let sigil = bytes[index] as char;
+                    index += 1;
+                    let start = index;
+
+                    while index < bytes.len() && is_bind_identifier_continue(bytes[index]) {
+                        index += 1;
+                    }
+
+                    let name = format!("{sigil}{}", &sql[start..index]);
+                    let bind_index = named.entry(name).or_insert_with(|| {
+                        let current = next_bind_index;
+                        next_bind_index += 1;
+                        current
+                    });
+                    max_bind_index = max_bind_index.max(*bind_index);
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+
+    max_bind_index
+}
+
+fn is_bind_identifier_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+fn is_bind_identifier_continue(byte: u8) -> bool {
+    is_bind_identifier_start(byte) || byte.is_ascii_digit()
 }
 
 impl RqliteConnection {
@@ -206,6 +334,72 @@ impl RqliteConnection {
         self.transaction.push(current_statement);
         Ok(mapped)
     }
+
+    async fn describe_statement(&mut self, sql: &str) -> Result<Describe<Rqlite>, Error> {
+        let parameter_count = count_bind_parameters(sql);
+
+        if !statement_returns_rows(sql) {
+            return Ok(Describe {
+                columns: Vec::new(),
+                parameters: Some(Either::Right(parameter_count)),
+                nullable: Vec::new(),
+            });
+        }
+
+        let null_arguments = vec![rqlite::Value::Null; parameter_count];
+        let result = if statement_is_read_only(sql) {
+            let describe_sql = describe_query_sql(sql);
+            let statement = rqlite::Statement::new(describe_sql.into_owned(), null_arguments);
+            let mut results = self
+                .inner
+                .execute_batch(std::slice::from_ref(&statement), false)
+                .await
+                .map_err(map_client_error)?;
+
+            results.pop().ok_or_else(|| {
+                Error::Protocol("rqlite returned no metadata while describing the statement".into())
+            })?
+        } else {
+            let statement = rqlite::Statement::new(sql, null_arguments);
+            let results = self
+                .inner
+                .execute_batch(
+                    &[
+                        statement,
+                        rqlite::Statement::new(TX_PREVIEW_ROLLBACK_SQL, vec![]),
+                    ],
+                    true,
+                )
+                .await
+                .map_err(map_client_error)?;
+
+            match results.as_slice() {
+                [result, rollback] if rollback.error.is_some() => {
+                    if let Some(error) = &result.error {
+                        return Err(map_statement_error(error.clone()));
+                    }
+                    result.clone()
+                }
+                _ => return Err(Error::Protocol(
+                    "rqlite returned an unexpected response while describing a mutating statement"
+                        .into(),
+                )),
+            }
+        };
+
+        if let Some(error) = result.error {
+            return Err(map_statement_error(error));
+        }
+
+        let (columns, _) = build_columns(result.columns, result.types);
+        let nullable = vec![None; columns.len()];
+
+        Ok(Describe {
+            columns: columns.as_ref().clone(),
+            parameters: Some(Either::Right(parameter_count)),
+            nullable,
+        })
+    }
 }
 
 impl<'c> Executor<'c> for &'c mut RqliteConnection {
@@ -274,30 +468,59 @@ impl<'c> Executor<'c> for &'c mut RqliteConnection {
 
     fn prepare_with<'e, 'q: 'e>(
         self,
-        _sql: &'q str,
+        sql: &'q str,
         _parameters: &[RqliteTypeInfo],
     ) -> BoxFuture<'e, Result<RqliteStatement<'q>, Error>>
     where
         'c: 'e,
     {
-        Box::pin(async {
-            Err(Error::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "prepare_with not supported",
-            )))
+        Box::pin(async move {
+            let describe = self.describe_statement(sql).await?;
+            let mut column_names = HashMap::with_capacity(describe.columns.len());
+
+            for column in &describe.columns {
+                column_names.insert(column.name.clone(), column.ordinal);
+            }
+
+            Ok(RqliteStatement {
+                sql: Cow::Borrowed(sql),
+                parameters: match describe.parameters {
+                    Some(Either::Right(count)) => count,
+                    Some(Either::Left(type_infos)) => type_infos.len(),
+                    None => 0,
+                },
+                columns: Arc::new(describe.columns),
+                column_names: Arc::new(column_names),
+            })
         })
     }
 
     #[doc(hidden)]
-    fn describe<'e, 'q: 'e>(self, _sql: &'q str) -> BoxFuture<'e, Result<Describe<Rqlite>, Error>>
+    fn describe<'e, 'q: 'e>(self, sql: &'q str) -> BoxFuture<'e, Result<Describe<Rqlite>, Error>>
     where
         'c: 'e,
     {
-        Box::pin(async {
-            Err(Error::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "describe not supported",
-            )))
-        })
+        Box::pin(async move { self.describe_statement(sql).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_bind_parameters;
+
+    #[test]
+    fn bind_parameter_counter_ignores_strings_and_comments() {
+        assert_eq!(
+            count_bind_parameters("SELECT '?', col FROM foo -- ?\nWHERE bar = ? /* :name */"),
+            1
+        );
+    }
+
+    #[test]
+    fn bind_parameter_counter_handles_named_and_explicit_parameters() {
+        assert_eq!(
+            count_bind_parameters("SELECT ?1, ?2, :name, :name, @other, $third, ?"),
+            6
+        );
     }
 }

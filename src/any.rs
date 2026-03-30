@@ -157,15 +157,12 @@ impl<'a> TryFrom<&'a RqliteTypeInfo> for AnyTypeInfo {
             DataType::Int => AnyTypeInfoKind::Integer,
             DataType::Int64 => AnyTypeInfoKind::BigInt,
             DataType::Float => AnyTypeInfoKind::Double,
-            DataType::Text | DataType::Date | DataType::Time | DataType::Datetime => {
-                AnyTypeInfoKind::Text
-            }
+            DataType::Text
+            | DataType::Date
+            | DataType::Time
+            | DataType::Datetime
+            | DataType::Numeric => AnyTypeInfoKind::Text,
             DataType::Blob => AnyTypeInfoKind::Blob,
-            DataType::Numeric => {
-                return Err(sqlx_core::Error::AnyDriverError(
-                    format!("Any driver does not support the rqlite type {type_info:?}").into(),
-                ))
-            }
         };
 
         Ok(AnyTypeInfo { kind })
@@ -197,9 +194,7 @@ fn map_arguments(args: AnyArguments<'_>) -> Result<RqliteArguments, BoxDynError>
             AnyValueKind::Null(AnyTypeInfoKind::Real)
             | AnyValueKind::Null(AnyTypeInfoKind::Double) => push_null(&mut out, DataType::Float)?,
             AnyValueKind::Null(AnyTypeInfoKind::Text) => push_null(&mut out, DataType::Text)?,
-            AnyValueKind::Null(AnyTypeInfoKind::Blob) => {
-                return Err("rqlite blob arguments are not supported".into())
-            }
+            AnyValueKind::Null(AnyTypeInfoKind::Blob) => push_null(&mut out, DataType::Blob)?,
             AnyValueKind::Bool(v) => out.add(v)?,
             AnyValueKind::SmallInt(v) => out.add(v)?,
             AnyValueKind::Integer(v) => out.add(v)?,
@@ -207,7 +202,7 @@ fn map_arguments(args: AnyArguments<'_>) -> Result<RqliteArguments, BoxDynError>
             AnyValueKind::Real(v) => out.add(v)?,
             AnyValueKind::Double(v) => out.add(v)?,
             AnyValueKind::Text(v) => out.add(v.into_owned())?,
-            AnyValueKind::Blob(_) => return Err("rqlite blob arguments are not supported".into()),
+            AnyValueKind::Blob(v) => out.add(v.into_owned())?,
             _ => unreachable!("BUG: missing Any argument mapping"),
         }
     }
@@ -227,30 +222,8 @@ fn map_row(row: &RqliteRow) -> Result<AnyRow, sqlx_core::Error> {
     };
 
     for value in &row.values {
-        let value_type = value.type_info();
-        let type_info = AnyTypeInfo::try_from(value_type.as_ref())?;
-        let value_kind = if matches!(value.handle.as_ref(), crate::rqlite::Value::Bool(_)) {
-            AnyValueKind::Bool(decode(value.as_ref())?)
-        } else {
-            match type_info.kind {
-                kind if value.is_null() => AnyValueKind::Null(kind),
-                AnyTypeInfoKind::Null => AnyValueKind::Null(AnyTypeInfoKind::Null),
-                AnyTypeInfoKind::Bool => AnyValueKind::Bool(decode(value.as_ref())?),
-                AnyTypeInfoKind::SmallInt => AnyValueKind::SmallInt(decode(value.as_ref())?),
-                AnyTypeInfoKind::Integer => AnyValueKind::Integer(decode(value.as_ref())?),
-                AnyTypeInfoKind::BigInt => AnyValueKind::BigInt(decode(value.as_ref())?),
-                AnyTypeInfoKind::Real => AnyValueKind::Real(decode(value.as_ref())?),
-                AnyTypeInfoKind::Double => AnyValueKind::Double(decode(value.as_ref())?),
-                AnyTypeInfoKind::Text => {
-                    AnyValueKind::Text(decode::<String>(value.as_ref())?.into())
-                }
-                AnyTypeInfoKind::Blob => {
-                    return Err(sqlx_core::Error::AnyDriverError(
-                        "rqlite blob rows are not supported".into(),
-                    ))
-                }
-            }
-        };
+        let declared_kind = AnyTypeInfo::try_from(value.type_info().as_ref())?.kind;
+        let value_kind = map_value_kind(value, declared_kind)?;
 
         row_out.values.push(AnyValue { kind: value_kind });
     }
@@ -269,6 +242,51 @@ fn push_null(args: &mut RqliteArguments, data_type: DataType) -> Result<(), BoxD
     args.values.push(crate::rqlite::Value::Null);
     args.types.push(RqliteTypeInfo(data_type));
     Ok(())
+}
+
+fn map_value_kind(
+    value: &crate::RqliteValue,
+    declared_kind: AnyTypeInfoKind,
+) -> Result<AnyValueKind<'static>, sqlx_core::Error> {
+    if value.is_null() {
+        return Ok(AnyValueKind::Null(declared_kind));
+    }
+
+    match value.handle.as_ref() {
+        crate::rqlite::Value::Bool(v) => Ok(AnyValueKind::Bool(*v)),
+        crate::rqlite::Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                Ok(if let Ok(small) = i16::try_from(integer) {
+                    AnyValueKind::SmallInt(small)
+                } else if let Ok(int) = i32::try_from(integer) {
+                    AnyValueKind::Integer(int)
+                } else {
+                    AnyValueKind::BigInt(integer)
+                })
+            } else if let Some(real) = number.as_f64() {
+                Ok(AnyValueKind::Double(real))
+            } else {
+                Err(sqlx_core::Error::AnyDriverError(
+                    "rqlite numeric rows could not be represented as Any values".into(),
+                ))
+            }
+        }
+        crate::rqlite::Value::String(text) => {
+            if matches!(value.type_info().0, DataType::Blob) {
+                Ok(AnyValueKind::Blob(
+                    decode::<Vec<u8>>(value.as_ref())?.into(),
+                ))
+            } else {
+                Ok(AnyValueKind::Text(text.clone().into()))
+            }
+        }
+        crate::rqlite::Value::Array(_) if matches!(value.type_info().0, DataType::Blob) => Ok(
+            AnyValueKind::Blob(decode::<Vec<u8>>(value.as_ref())?.into()),
+        ),
+        _ => Err(sqlx_core::Error::AnyDriverError(
+            format!("unsupported rqlite Any row value: {:?}", value.handle).into(),
+        )),
+    }
 }
 
 fn decode<'r, T>(value: crate::RqliteValueRef<'r>) -> Result<T, sqlx_core::Error>

@@ -12,7 +12,7 @@ impl Type<Rqlite> for u8 {
     }
 
     fn compatible(ty: &RqliteTypeInfo) -> bool {
-        matches!(ty.0, DataType::Int | DataType::Int64)
+        matches!(ty.0, DataType::Int | DataType::Int64 | DataType::Numeric)
     }
 }
 
@@ -36,7 +36,7 @@ impl Type<Rqlite> for u16 {
     }
 
     fn compatible(ty: &RqliteTypeInfo) -> bool {
-        matches!(ty.0, DataType::Int | DataType::Int64)
+        matches!(ty.0, DataType::Int | DataType::Int64 | DataType::Numeric)
     }
 }
 
@@ -60,7 +60,7 @@ impl Type<Rqlite> for u32 {
     }
 
     fn compatible(ty: &RqliteTypeInfo) -> bool {
-        matches!(ty.0, DataType::Int | DataType::Int64)
+        matches!(ty.0, DataType::Int | DataType::Int64 | DataType::Numeric)
     }
 }
 

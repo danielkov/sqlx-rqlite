@@ -2,7 +2,7 @@
 pub(crate) use sqlx_core::types::*;
 
 mod bool;
-//mod bytes;
+mod bytes;
 #[cfg(feature = "chrono")]
 mod chrono;
 mod float;

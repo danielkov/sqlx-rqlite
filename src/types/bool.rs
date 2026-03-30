@@ -12,7 +12,10 @@ impl Type<Rqlite> for bool {
     }
 
     fn compatible(ty: &RqliteTypeInfo) -> bool {
-        matches!(ty.0, DataType::Bool | DataType::Int | DataType::Int64)
+        matches!(
+            ty.0,
+            DataType::Bool | DataType::Int | DataType::Int64 | DataType::Numeric
+        )
     }
 }
 

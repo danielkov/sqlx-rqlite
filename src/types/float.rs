@@ -10,6 +10,13 @@ impl Type<Rqlite> for f32 {
     fn type_info() -> RqliteTypeInfo {
         RqliteTypeInfo(DataType::Float)
     }
+
+    fn compatible(ty: &RqliteTypeInfo) -> bool {
+        matches!(
+            ty.0,
+            DataType::Float | DataType::Int | DataType::Int64 | DataType::Numeric
+        )
+    }
 }
 
 impl<'q> Encode<'q, Rqlite> for f32 {
@@ -29,6 +36,13 @@ impl<'r> Decode<'r, Rqlite> for f32 {
 impl Type<Rqlite> for f64 {
     fn type_info() -> RqliteTypeInfo {
         RqliteTypeInfo(DataType::Float)
+    }
+
+    fn compatible(ty: &RqliteTypeInfo) -> bool {
+        matches!(
+            ty.0,
+            DataType::Float | DataType::Int | DataType::Int64 | DataType::Numeric
+        )
     }
 }
 

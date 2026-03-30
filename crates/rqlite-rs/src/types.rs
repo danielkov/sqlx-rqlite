@@ -14,6 +14,7 @@ pub enum Type {
     Real,
     Text,
     Blob,
+    Numeric,
     #[cfg(feature = "chrono")]
     Date,
 }
@@ -294,6 +295,7 @@ fn get_type(_type: &str) -> Result<Type, ()> {
         "real" => Type::Real,
         "text" => Type::Text,
         "blob" => Type::Blob,
+        "numeric" | "decimal" => Type::Numeric,
         #[cfg(feature = "chrono")]
         "datetime" => Type::Date,
         _ => return Err(()),
@@ -304,7 +306,7 @@ fn get_type(_type: &str) -> Result<Type, ()> {
 ///
 /// Warning: Using raw queries may introduce vulnerabilities.
 ///
-/// Named parameters is not supported by rqlite.
+/// This helper macro only supports positional parameters.
 /// ```
 /// conn.execute("SELECT * FROM foo where name = ?", par!("fiona"))?;
 /// ```

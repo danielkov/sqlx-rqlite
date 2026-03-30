@@ -16,7 +16,6 @@ pub(crate) enum DataType {
     Text,
     Blob,
 
-    // TODO: Support NUMERIC
     #[allow(dead_code)]
     Numeric,
 
@@ -86,6 +85,7 @@ impl FromStr for DataType {
             _ if s.contains("blob") => DataType::Blob,
 
             _ if s.contains("real") || s.contains("floa") || s.contains("doub") => DataType::Float,
+            _ if s.contains("num") || s.contains("dec") => DataType::Numeric,
 
             _ => {
                 return Err(format!("unknown type: `{s}`").into());
@@ -118,6 +118,9 @@ fn test_data_type_from_str() -> Result<(), BoxDynError> {
     assert_eq!(DataType::Text, "CHARACTER(20)".parse()?);
     assert_eq!(DataType::Text, "NCHAR(55)".parse()?);
     assert_eq!(DataType::Text, "TEXT".parse()?);
+
+    assert_eq!(DataType::Numeric, "NUMERIC".parse()?);
+    assert_eq!(DataType::Numeric, "DECIMAL(10,2)".parse()?);
     assert_eq!(DataType::Text, "CLOB".parse()?);
 
     assert_eq!(DataType::Blob, "BLOB".parse()?);
