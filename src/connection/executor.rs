@@ -18,6 +18,9 @@ use sqlx_core::Either;
 use sqlx_core::HashMap;
 use std::sync::Arc;
 
+// This overflows at execution time in SQLite, which makes rqlite abort the batch and roll it back.
+const TX_PREVIEW_ROLLBACK_SQL: &str = "SELECT abs(-9223372036854775808)";
+
 fn map_type_info(ty: rqlite::types::Type) -> RqliteTypeInfo {
     let data_type = match ty {
         rqlite::types::Type::Null => DataType::Null,
@@ -32,6 +35,179 @@ fn map_type_info(ty: rqlite::types::Type) -> RqliteTypeInfo {
     RqliteTypeInfo(data_type)
 }
 
+fn map_client_error(err: Box<rqlite::RqliteError>) -> Error {
+    Error::Database(Box::new(RqliteError { inner: err }))
+}
+
+fn map_statement_error(message: String) -> Error {
+    Error::Database(Box::new(RqliteError {
+        inner: Box::new(rqlite::RqliteError::SqlError(message)),
+    }))
+}
+
+fn build_columns(
+    column_names: Option<Vec<String>>,
+    column_types: Option<Vec<rqlite::types::Type>>,
+) -> (Arc<Vec<RqliteColumn>>, Arc<HashMap<UStr, usize>>) {
+    let names = column_names.unwrap_or_default();
+    let types = column_types.unwrap_or_else(|| vec![rqlite::types::Type::Null; names.len()]);
+
+    let mut columns = Vec::with_capacity(names.len());
+    let mut column_lookup = HashMap::with_capacity(names.len());
+
+    for (ordinal, name) in names.into_iter().enumerate() {
+        let type_info = types
+            .get(ordinal)
+            .copied()
+            .map(map_type_info)
+            .unwrap_or(RqliteTypeInfo(DataType::Null));
+        let name = UStr::new(name.as_str());
+
+        columns.push(RqliteColumn {
+            name: name.clone(),
+            ordinal,
+            type_info,
+        });
+        column_lookup.insert(name, ordinal);
+    }
+
+    (Arc::new(columns), Arc::new(column_lookup))
+}
+
+fn map_statement_result(
+    result: rqlite::StatementResult,
+) -> Result<(RqliteQueryResult, Vec<RqliteRow>), Error> {
+    if let Some(error) = result.error {
+        return Err(map_statement_error(error));
+    }
+
+    let row_values = result.values.unwrap_or_default();
+    let changes = result
+        .rows_affected
+        .map(|rows| rows as u64)
+        .unwrap_or(row_values.len() as u64);
+    let last_insert_rowid = result.last_insert_id.unwrap_or_default() as i64;
+    let (columns, column_names) = build_columns(result.columns, result.types);
+
+    let rows = row_values
+        .into_iter()
+        .map(|row| {
+            let values = row
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    let type_info = columns
+                        .get(index)
+                        .map(|column| column.type_info.clone())
+                        .unwrap_or(RqliteTypeInfo(DataType::Null));
+
+                    RqliteValue::new(value, type_info)
+                })
+                .collect::<Vec<_>>();
+
+            RqliteRow {
+                values: values.into_boxed_slice(),
+                columns: Arc::clone(&columns),
+                column_names: Arc::clone(&column_names),
+            }
+        })
+        .collect();
+
+    Ok((
+        RqliteQueryResult {
+            changes,
+            last_insert_rowid,
+        },
+        rows,
+    ))
+}
+
+fn statement_starts_with(sql: &str, prefixes: &[&str]) -> bool {
+    let upper = sql.trim_start().to_ascii_uppercase();
+    prefixes.iter().any(|prefix| upper.starts_with(prefix))
+}
+
+fn statement_is_read_only(sql: &str) -> bool {
+    statement_starts_with(sql, &["SELECT", "PRAGMA", "EXPLAIN"])
+}
+
+fn statement_is_transaction_control(sql: &str) -> bool {
+    statement_starts_with(
+        sql,
+        &["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"],
+    )
+}
+
+impl RqliteConnection {
+    async fn execute_direct(
+        &mut self,
+        sql: &str,
+        arguments: Vec<rqlite::Value>,
+    ) -> Result<(RqliteQueryResult, Vec<RqliteRow>), Error> {
+        let statement = rqlite::Statement::new(sql, arguments);
+        let mut results = self
+            .inner
+            .execute_batch(
+                std::slice::from_ref(&statement),
+                !statement_is_read_only(sql),
+            )
+            .await
+            .map_err(map_client_error)?;
+
+        let result = results.pop().ok_or_else(|| {
+            Error::Protocol("rqlite returned no result for the executed statement".into())
+        })?;
+
+        map_statement_result(result)
+    }
+
+    async fn execute_in_transaction(
+        &mut self,
+        sql: &str,
+        arguments: Vec<rqlite::Value>,
+    ) -> Result<(RqliteQueryResult, Vec<RqliteRow>), Error> {
+        let current_statement = rqlite::Statement::new(sql, arguments.clone());
+        let current_index = self.transaction.staged().len();
+        let mut statements = self.transaction.staged().to_vec();
+        statements.push(current_statement.clone());
+        statements.push(rqlite::Statement::new(TX_PREVIEW_ROLLBACK_SQL, vec![]));
+
+        let results = self
+            .inner
+            .execute_batch(&statements, true)
+            .await
+            .map_err(map_client_error)?;
+
+        let mut first_error = None;
+        for (index, result) in results.iter().enumerate() {
+            if let Some(error) = result.error.as_ref() {
+                first_error = Some((index, error.clone()));
+                break;
+            }
+        }
+
+        match first_error {
+            Some((index, _)) if index == current_index + 1 && index + 1 == results.len() => {}
+            Some((_, error)) => return Err(map_statement_error(error)),
+            None => {
+                return Err(Error::Protocol(
+                    "rqlite transaction preview completed without the expected rollback".into(),
+                ))
+            }
+        }
+
+        let current_result = results.get(current_index).cloned().ok_or_else(|| {
+            Error::Protocol(
+                "rqlite omitted the current statement result during transaction preview".into(),
+            )
+        })?;
+
+        let mapped = map_statement_result(current_result)?;
+        self.transaction.push(current_statement);
+        Ok(mapped)
+    }
+}
+
 impl<'c> Executor<'c> for &'c mut RqliteConnection {
     type Database = Rqlite;
 
@@ -43,74 +219,35 @@ impl<'c> Executor<'c> for &'c mut RqliteConnection {
         'c: 'e,
         E: Execute<'q, Self::Database>,
     {
-        let sql = query.sql();
+        let sql = query.sql().to_owned();
         let arguments = query.take_arguments();
-        //let persistent = query.persistent() && arguments.is_some();
-
-        //let args = Vec::with_capacity(arguments.len());
 
         Box::pin(try_stream! {
-          let arguments = match arguments {
-            Ok(Some(arguments)) => arguments.values,
-            Ok(None) => vec![],
-            Err(err) => Err(Error::Encode(err))?,
-          };
+            let arguments = match arguments {
+                Ok(Some(arguments)) => arguments.values,
+                Ok(None) => vec![],
+                Err(err) => Err(Error::Encode(err))?,
+            };
 
-          let cursor = self.inner.execute(sql, arguments).await;
-          match cursor {
-            Ok(mut cursor)=> {
-              //println!("{}:({})",file!(),line!());
-
-              let rows_affected = cursor.rows_affected().max(0) as u64;
-              let last_insert_rowid = cursor.last_row_id().unwrap_or_default() as i64;
-              let query_result = Either::Left(RqliteQueryResult {
-                changes: rows_affected,
-                last_insert_rowid,
-              });
-              r#yield!(query_result);
-
-              let description = cursor.description().to_vec();
-              let mut columns = Vec::with_capacity(description.len());
-              let mut column_names = HashMap::with_capacity(description.len());
-
-              for (ordinal, (name, ty)) in description.iter().enumerate() {
-                let name = UStr::new(name.as_str());
-                columns.push(RqliteColumn {
-                  name: name.clone(),
-                  ordinal,
-                  type_info: map_type_info(*ty),
-                });
-                column_names.insert(name, ordinal);
-              }
-
-              let columns = Arc::new(columns);
-              let column_names = Arc::new(column_names);
-
-              while let Some(row) = cursor.next_row() {
-                let size = row.column_count();
-                let mut values = Vec::with_capacity(size);
-                  for (i,value) in row.row.into_iter().enumerate() {
-                    let type_info = columns
-                      .get(i)
-                      .map(|column| column.type_info.clone())
-                      .unwrap_or(RqliteTypeInfo(DataType::Null));
-                    values.push(RqliteValue::new(value, type_info));
-                  }
-                  let row=Either::Right(RqliteRow {
-                    values: values.into_boxed_slice(),
-                    columns: Arc::clone(&columns),
-                    column_names : Arc::clone(&column_names),
-                  });
-                  r#yield!(row);
-              }
-              Ok(())
+            if self.transaction.depth() > 0 && statement_is_transaction_control(&sql) {
+                Err(Error::InvalidArgument(
+                    "explicit transaction-control SQL is not supported inside sqlx-rqlite transactions".into(),
+                ))?;
             }
-            Err(err)=> {
-              Err(RqliteError{
-                inner: err,
-              }.into())
+
+            let (query_result, rows) = if self.transaction.depth() > 0 {
+                self.execute_in_transaction(&sql, arguments).await?
+            } else {
+                self.execute_direct(&sql, arguments).await?
+            };
+
+            r#yield!(Either::Left(query_result));
+
+            for row in rows {
+                r#yield!(Either::Right(row));
             }
-          }
+
+            Ok(())
         })
     }
 
@@ -150,6 +287,7 @@ impl<'c> Executor<'c> for &'c mut RqliteConnection {
             )))
         })
     }
+
     #[doc(hidden)]
     fn describe<'e, 'q: 'e>(self, _sql: &'q str) -> BoxFuture<'e, Result<Describe<Rqlite>, Error>>
     where

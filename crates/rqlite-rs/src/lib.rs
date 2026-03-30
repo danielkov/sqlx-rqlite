@@ -21,5 +21,6 @@ mod row;
 pub mod types;
 
 pub use connect::{ConnectOptions, Connection, Node, Scheme};
+pub use cursor::{Statement, StatementResult};
 pub use error::RqliteError;
 pub use serde_json::{to_value, Value};

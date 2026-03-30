@@ -3,7 +3,7 @@ use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 //use tokio_native_tls::native_tls::TlsConnector;
-use crate::cursor::Cursor;
+use crate::cursor::{statement_payload, Cursor, QueryResult, Statement, StatementResult};
 use crate::error::RqliteError;
 use hyper::client::conn::{self, SendRequest};
 use hyper::{Body, Request};
@@ -320,6 +320,25 @@ impl Connection {
         let mut cursor = self.cursor();
         cursor.execute(query, params).await?;
         Ok(cursor)
+    }
+
+    pub async fn execute_batch(
+        &mut self,
+        statements: &[Statement],
+        transaction: bool,
+    ) -> Result<Vec<StatementResult>, Box<RqliteError>> {
+        let payload = statement_payload(statements);
+        let mut req_builder = Request::builder().method("POST").uri(if transaction {
+            "/db/request?transaction"
+        } else {
+            "/db/request"
+        });
+        req_builder = self.auth(self.base_headers(req_builder));
+        let resp = self.request(req_builder, Some(&payload)).await?;
+        let body = self.read_body(resp).await?;
+        let result: QueryResult = self.body(&body).await?;
+
+        Ok(result.results.unwrap_or_default())
     }
 
     pub(crate) async fn request(

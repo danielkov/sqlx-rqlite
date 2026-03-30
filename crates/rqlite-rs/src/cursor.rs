@@ -2,9 +2,35 @@ use crate::connect::Connection;
 use crate::error::RqliteError;
 use crate::row::Row;
 use crate::types::{parse_vec_types, Type};
-use hyper::Request;
 use serde::Deserialize;
 use serde_json::{self, json};
+
+#[derive(Clone, Debug)]
+pub struct Statement {
+    pub query: String,
+    pub params: Vec<serde_json::Value>,
+}
+
+impl Statement {
+    pub fn new(query: impl Into<String>, params: Vec<serde_json::Value>) -> Self {
+        Self {
+            query: query.into(),
+            params,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StatementResult {
+    pub error: Option<String>,
+    pub columns: Option<Vec<String>>,
+    #[serde(default)]
+    #[serde(deserialize_with = "parse_vec_types")]
+    pub types: Option<Vec<Type>>,
+    pub values: Option<Vec<Vec<serde_json::Value>>>,
+    pub rows_affected: Option<usize>,
+    pub last_insert_id: Option<usize>,
+}
 
 /// Cursor
 /// Holds all info when executing a command
@@ -28,20 +54,27 @@ pub struct Cursor<'a> {
 }
 
 #[derive(Deserialize)]
-struct ResultMap {
-    error: Option<String>,
-    columns: Option<Vec<String>>,
-    #[serde(default)]
-    #[serde(deserialize_with = "parse_vec_types")]
-    types: Option<Vec<Type>>,
-    values: Option<Vec<Vec<serde_json::Value>>>,
-    rows_affected: Option<usize>,
-    last_insert_id: Option<usize>,
+pub(crate) struct QueryResult {
+    pub(crate) results: Option<Vec<ResultMap>>,
 }
 
-#[derive(Deserialize)]
-struct QueryResult {
-    results: Option<Vec<ResultMap>>,
+type ResultMap = StatementResult;
+
+pub(crate) fn statement_payload(statements: &[Statement]) -> serde_json::Value {
+    let mut payload = Vec::with_capacity(statements.len());
+
+    for statement in statements {
+        if statement.params.is_empty() {
+            payload.push(json!(statement.query));
+        } else {
+            let mut entry = Vec::with_capacity(statement.params.len() + 1);
+            entry.push(serde_json::Value::String(statement.query.clone()));
+            entry.extend(statement.params.iter().cloned());
+            payload.push(serde_json::Value::Array(entry));
+        }
+    }
+
+    serde_json::Value::Array(payload)
 }
 
 impl<'l> Cursor<'l> {
@@ -76,71 +109,38 @@ impl<'l> Cursor<'l> {
         query: &str,
         params: Vec<serde_json::Value>,
     ) -> Result<(), Box<RqliteError>> {
-        let mut query_json;
-        if params.is_empty() {
-            query_json = json!([query]);
-        } else {
-            query_json = json!([[query]]);
-            let v = query_json[0].as_array_mut().unwrap();
-            for elem in params {
-                v.push(elem);
-            }
-        }
-
-        println!("query_json: {:?}", query_json);
-
-        let mut req_builder = Request::builder().method("POST").uri(
-            if query.starts_with("SELECT ") || query.starts_with("PRAGMA ") {
-                "/db/query"
-            } else {
-                "/db/execute?transaction"
-            },
-        );
-        req_builder = self
+        let results = self
             .connection
-            .auth(self.connection.base_headers(req_builder));
-        let resp = self
-            .connection
-            .request(req_builder, Some(&query_json))
+            .execute_batch(
+                &[Statement::new(query, params)],
+                !(query.starts_with("SELECT ") || query.starts_with("PRAGMA ")),
+            )
             .await?;
-
-        let mut last_insert_id: Option<usize> = None;
         let mut rows_affected: isize = -1;
+        self.description.clear();
+        self.rows.clear();
+        self.lastrowid = None;
 
-        let body = self.connection.read_body(resp).await?;
-        let result: QueryResult = self.connection.body(&body).await?;
-        match result.results {
-            Some(res) => {
-                rows_affected = 0;
-                for item in res {
-                    if item.error.is_some() {
-                        return Err(Box::new(RqliteError::SqlError(item.error.unwrap())));
+        match results.into_iter().next() {
+            Some(item) => {
+                if let Some(error) = item.error {
+                    return Err(Box::new(RqliteError::SqlError(error)));
+                }
+
+                rows_affected = item.rows_affected.unwrap_or_default() as isize;
+
+                if let Some(fields) = item.columns {
+                    let types = item.types.unwrap_or_else(|| vec![Type::Null; fields.len()]);
+
+                    for (field, ty) in fields.into_iter().zip(types.into_iter()) {
+                        self.description.push((field, ty));
                     }
 
-                    if item.rows_affected.is_some() {
-                        rows_affected += item.rows_affected.unwrap() as isize;
+                    if let Some(values) = item.values {
+                        self.rows = values;
                     }
-                    if item.last_insert_id.is_some() {
-                        last_insert_id = Some(item.last_insert_id.unwrap());
-                    }
-                    match item.columns {
-                        Some(fields) => {
-                            if item.types.is_some() {
-                                let types = item.types.unwrap();
-                                for i in 0..fields.len() {
-                                    self.description.push((fields[i].clone(), types[i]));
-                                }
-                                if item.values.is_some() {
-                                    self.rows = item.values.unwrap();
-                                }
-                            }
-                        }
-                        None => {
-                            if query.starts_with("INSERT ") {
-                                self.lastrowid = last_insert_id;
-                            }
-                        }
-                    }
+                } else if query.starts_with("INSERT ") {
+                    self.lastrowid = item.last_insert_id;
                 }
             }
             None => {}

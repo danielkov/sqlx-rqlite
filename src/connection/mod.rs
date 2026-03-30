@@ -14,8 +14,48 @@ use crate::Rqlite;
 mod establish;
 mod executor;
 
+#[derive(Debug, Default)]
+pub(crate) struct TransactionState {
+    savepoints: Vec<usize>,
+    statements: Vec<rqlite::Statement>,
+}
+
+impl TransactionState {
+    pub(crate) fn depth(&self) -> usize {
+        self.savepoints.len()
+    }
+
+    pub(crate) fn begin(&mut self) {
+        self.savepoints.push(self.statements.len());
+    }
+
+    pub(crate) fn commit_nested(&mut self) {
+        self.savepoints.pop();
+    }
+
+    pub(crate) fn rollback_level(&mut self) {
+        if let Some(statement_count) = self.savepoints.pop() {
+            self.statements.truncate(statement_count);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.savepoints.clear();
+        self.statements.clear();
+    }
+
+    pub(crate) fn push(&mut self, statement: rqlite::Statement) {
+        self.statements.push(statement);
+    }
+
+    pub(crate) fn staged(&self) -> &[rqlite::Statement] {
+        &self.statements
+    }
+}
+
 pub struct RqliteConnection {
-    inner: rqlite::Connection,
+    pub(crate) inner: rqlite::Connection,
+    pub(crate) transaction: TransactionState,
 }
 
 impl Debug for RqliteConnection {
@@ -82,5 +122,57 @@ impl Connection for RqliteConnection {
 
     fn shrink_buffers(&mut self) {
         //self.stream.shrink_buffers();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TransactionState;
+
+    #[test]
+    fn nested_commit_keeps_staged_statements() {
+        let mut state = TransactionState::default();
+
+        state.begin();
+        state.push(crate::rqlite::Statement::new(
+            "INSERT INTO foo VALUES (1)",
+            vec![],
+        ));
+        state.begin();
+        state.push(crate::rqlite::Statement::new(
+            "INSERT INTO foo VALUES (2)",
+            vec![],
+        ));
+
+        state.commit_nested();
+
+        assert_eq!(state.depth(), 1);
+        assert_eq!(state.staged().len(), 2);
+    }
+
+    #[test]
+    fn rollback_truncates_to_savepoint_boundary() {
+        let mut state = TransactionState::default();
+
+        state.begin();
+        state.push(crate::rqlite::Statement::new(
+            "INSERT INTO foo VALUES (1)",
+            vec![],
+        ));
+        state.begin();
+        state.push(crate::rqlite::Statement::new(
+            "INSERT INTO foo VALUES (2)",
+            vec![],
+        ));
+
+        state.rollback_level();
+
+        assert_eq!(state.depth(), 1);
+        assert_eq!(state.staged().len(), 1);
+
+        state.rollback_level();
+
+        assert_eq!(state.depth(), 0);
+        assert!(state.staged().is_empty());
     }
 }

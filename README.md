@@ -134,7 +134,11 @@ has run.
 
 ## Current Limitations
 
-- Transaction APIs are not implemented.
+- Transactions are implemented via statement replay. Statements executed inside a SQLx
+  transaction are buffered locally, reads are evaluated against a preview batch on rqlite,
+  and the final batch is committed with rqlite's `?transaction` API. This supports nested
+  savepoint-style rollback within a single connection, but it is not the same as a server-held
+  multi-request transaction.
 - `prepare_with()` and `describe()` are not implemented, so compile-time query checking against
   a live rqlite database is still unavailable.
 - Blob arguments and blob result decoding are not implemented.
