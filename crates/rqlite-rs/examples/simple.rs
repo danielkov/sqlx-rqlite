@@ -6,7 +6,6 @@ use rqlite::Scheme;
 use chrono::{DateTime, Utc};
 use rqlite::types::BoxDynError;
 
-
 //
 // let mut conn = ConnectOptions::new("my.node.local", 4001)
 //     .scheme(Scheme::HTTPS)

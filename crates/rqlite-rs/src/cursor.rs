@@ -48,7 +48,7 @@ impl<'l> Cursor<'l> {
     /// Create a new cursor
     /// Multiple cursor can be created for same connection
     /// Every query deletes last queries data
-    pub(crate) fn new<'a>(connection: &'a mut Connection) -> Cursor {
+    pub(crate) fn new<'a>(connection: &'a mut Connection) -> Cursor<'a> {
         Cursor {
             connection,
             //messages: Vec::new(),

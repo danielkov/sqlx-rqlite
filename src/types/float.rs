@@ -1,7 +1,7 @@
-use crate::rqlite;
 use crate::decode::Decode;
 use crate::encode::{Encode, IsNull};
 use crate::error::BoxDynError;
+use crate::rqlite;
 use crate::type_info::DataType;
 use crate::types::Type;
 use crate::{Rqlite, /*SqliteArgumentValue,*/ RqliteTypeInfo, RqliteValueRef};
@@ -13,10 +13,10 @@ impl Type<Rqlite> for f32 {
 }
 
 impl<'q> Encode<'q, Rqlite> for f32 {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::from(*self));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 
@@ -33,10 +33,10 @@ impl Type<Rqlite> for f64 {
 }
 
 impl<'q> Encode<'q, Rqlite> for f64 {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::from(*self));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 

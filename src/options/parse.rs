@@ -21,11 +21,11 @@ impl RqliteConnectOptions {
             let _ = url.set_password(Some(&password));
         }
         if self.inner.scheme == rqlite::Scheme::HTTPS {
-          if self.inner.accept_invalid_cert {
-            url.query_pairs_mut().append_pair("ssl-insecure", "yes");
-          } else {
-            url.query_pairs_mut().append_pair("ssl", "yes");
-          }
+            if self.inner.accept_invalid_cert {
+                url.query_pairs_mut().append_pair("ssl-insecure", "yes");
+            } else {
+                url.query_pairs_mut().append_pair("ssl", "yes");
+            }
         }
         url
     }

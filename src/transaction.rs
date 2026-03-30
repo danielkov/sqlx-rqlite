@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use futures_core::future::BoxFuture;
 
 use crate::{Rqlite, RqliteConnection};
@@ -10,7 +12,10 @@ pub struct RqliteTransactionManager;
 impl TransactionManager for RqliteTransactionManager {
     type Database = Rqlite;
 
-    fn begin(_conn: &mut RqliteConnection) -> BoxFuture<'_, Result<(), Error>> {
+    fn begin<'conn>(
+        _conn: &'conn mut RqliteConnection,
+        _statement: Option<Cow<'static, str>>,
+    ) -> BoxFuture<'conn, Result<(), Error>> {
         Box::pin(async {
             Err(Error::Io(std::io::Error::new(
                 std::io::ErrorKind::Other,
@@ -39,5 +44,9 @@ impl TransactionManager for RqliteTransactionManager {
 
     fn start_rollback(_conn: &mut RqliteConnection) {
         //conn.worker.start_rollback().ok();
+    }
+
+    fn get_transaction_depth(_conn: &RqliteConnection) -> usize {
+        0
     }
 }

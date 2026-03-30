@@ -9,6 +9,9 @@ pub mod error;
 pub mod type_info;
 use type_info::RqliteTypeInfo;
 
+#[cfg(feature = "any")]
+pub mod any;
+
 mod types;
 
 mod options;

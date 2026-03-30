@@ -1,7 +1,5 @@
 use crate::rqlite;
-pub(crate) use sqlx_core::database::{
-    Database, HasArguments, HasStatement, HasStatementCache, HasValueRef,
-};
+pub(crate) use sqlx_core::database::{Database, HasStatementCache};
 
 use crate::{
     connection::RqliteConnection, /*RqliteArgumentValue,*/ RqliteArguments, RqliteColumn,
@@ -28,29 +26,17 @@ impl Database for Rqlite {
 
     type Value = RqliteValue;
 
+    type ValueRef<'r> = RqliteValueRef<'r>;
+
+    type Arguments<'q> = RqliteArguments;
+
+    type ArgumentBuffer<'q> = Vec<rqlite::Value>;
+
+    type Statement<'q> = RqliteStatement<'q>;
+
     const NAME: &'static str = "RQLite";
 
     const URL_SCHEMES: &'static [&'static str] = &["rqlite"];
-}
-
-impl<'r> HasValueRef<'r> for Rqlite {
-    type Database = Rqlite;
-
-    type ValueRef = RqliteValueRef<'r>;
-}
-
-impl<'q> HasArguments<'q> for Rqlite {
-    type Database = Rqlite;
-
-    type Arguments = RqliteArguments;
-
-    type ArgumentBuffer = Vec<rqlite::Value>;
-}
-
-impl<'q> HasStatement<'q> for Rqlite {
-    type Database = Rqlite;
-
-    type Statement = RqliteStatement<'q>;
 }
 
 impl HasStatementCache for Rqlite {}

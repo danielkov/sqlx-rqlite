@@ -1,9 +1,9 @@
+use crate::encode::Encode;
 use crate::rqlite;
-use crate::encode::{Encode, IsNull};
 //use crate::types::Type;
 //use crate::type_info::DataType;
+use crate::error::BoxDynError;
 use crate::{Rqlite, RqliteTypeInfo};
-//use crate::error::BoxDynError;
 
 pub(crate) use sqlx_core::arguments::*;
 use sqlx_core::types::Type;
@@ -26,16 +26,15 @@ impl<'q> Encode<'q, Rqlite> for i8 {
 }
 */
 impl RqliteArguments {
-    pub(crate) fn add<'q, T>(&mut self, value: T)
+    pub(crate) fn add<'q, T>(&mut self, value: T) -> Result<(), BoxDynError>
     where
         T: Encode<'q, Rqlite> + Type<Rqlite>,
     {
         let ty = T::type_info();
 
-        if let IsNull::Yes = value.encode_by_ref(&mut self.values) {
-        } else {
-        }
+        let _ = value.encode_by_ref(&mut self.values)?;
         self.types.push(ty);
+        Ok(())
     }
 
     #[doc(hidden)]
@@ -52,10 +51,14 @@ impl<'q> Arguments<'q> for RqliteArguments {
         self.values.reserve(size);
     }
 
-    fn add<T>(&mut self, value: T)
+    fn add<T>(&mut self, value: T) -> Result<(), BoxDynError>
     where
         T: Encode<'q, Self::Database> + Type<Self::Database>,
     {
         self.add(value)
+    }
+
+    fn len(&self) -> usize {
+        self.len()
     }
 }

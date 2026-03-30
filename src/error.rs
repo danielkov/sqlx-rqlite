@@ -44,7 +44,12 @@ impl StdError for RqliteError {}
 impl DatabaseError for RqliteError {
     #[inline]
     fn message(&self) -> &str {
-        self.inner.description()
+        match self.inner.as_ref() {
+            rqlite::RqliteError::AuthError => "Error authentificating",
+            rqlite::RqliteError::SqlError(message) => message.as_str(),
+            rqlite::RqliteError::DataSer(message) => message.as_str(),
+            rqlite::RqliteError::Connection(message) => message.as_str(),
+        }
     }
 
     /// The extended result code.

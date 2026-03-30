@@ -14,10 +14,10 @@ impl Type<Rqlite> for str {
 }
 
 impl<'q> Encode<'q, Rqlite> for &'q str {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::String(self.to_string()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 /*
@@ -36,16 +36,16 @@ impl Type<Rqlite> for Box<str> {
 }
 
 impl Encode<'_, Rqlite> for Box<str> {
-    fn encode(self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode(self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::String(self.to_string()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::String(self.to_string()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 
@@ -62,16 +62,16 @@ impl Type<Rqlite> for String {
 }
 
 impl<'q> Encode<'q, Rqlite> for String {
-    fn encode(self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode(self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::String(self.to_string()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::String(self.to_string()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 

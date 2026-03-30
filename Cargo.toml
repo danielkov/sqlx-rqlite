@@ -17,9 +17,9 @@ members = [ "crates/rqlite-rs" ]
 [features]
 default = [ ] # you need to explicitly specify the chrono feature when compiling simple_chrono example
 
-#any = ["sqlx-core/any"]
+any = ["sqlx-core/any"]
 #json = ["sqlx-core/json", "serde"]
-#offline = ["sqlx-core/offline", "serde"]
+offline = ["sqlx-core/offline", "dep:serde"]
 #migrate = ["sqlx-core/migrate"]
 
 chrono = ["dep:chrono" , "rqlite-ha421/chrono"]
@@ -57,7 +57,7 @@ path = "crates/rqlite-rs"
 version = "0.1.2"
 
 [dependencies.sqlx-core]
-version = "0.7"
+version = "0.8.6"
 
 [[example]]
 name = "simple"
@@ -67,6 +67,5 @@ name = "simple_chrono"
 required-features = ["chrono"]
 
 [dev-dependencies]
-sqlx = {  version = "0.7" , default-features = false, features = ["macros", "runtime-tokio", "tls-none"] }
+sqlx = {  version = "0.8.6" , default-features = false, features = ["any", "macros", "runtime-tokio", "tls-none"] }
 tokio = { version = "1", features = [ "full" ] }
-

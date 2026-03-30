@@ -1,7 +1,7 @@
-use crate::rqlite;
 use crate::decode::Decode;
 use crate::encode::{Encode, IsNull};
 use crate::error::BoxDynError;
+use crate::rqlite;
 use crate::type_info::DataType;
 use crate::types::Type;
 use crate::{Rqlite, /*RqliteArgumentValue,*/ RqliteTypeInfo, RqliteValueRef};
@@ -17,10 +17,10 @@ impl Type<Rqlite> for i8 {
 }
 
 impl<'q> Encode<'q, Rqlite> for i8 {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::Number((*self).into()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 
@@ -41,10 +41,10 @@ impl Type<Rqlite> for i16 {
 }
 
 impl<'q> Encode<'q, Rqlite> for i16 {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::Number((*self).into()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 
@@ -65,10 +65,10 @@ impl Type<Rqlite> for i32 {
 }
 
 impl<'q> Encode<'q, Rqlite> for i32 {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::Number((*self).into()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 
@@ -89,10 +89,10 @@ impl Type<Rqlite> for i64 {
 }
 
 impl<'q> Encode<'q, Rqlite> for i64 {
-    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, args: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         args.push(rqlite::Value::Number((*self).into()));
 
-        IsNull::No
+        Ok(IsNull::No)
     }
 }
 

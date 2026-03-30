@@ -45,6 +45,15 @@ impl<'r> RqliteValueRef<'r> {
         }
     }
 
+    pub(super) fn boolean(&self) -> Result<bool, BoxDynError> {
+        match self.0 {
+            RqliteValueData::Value(v) => match v.handle.as_ref() {
+                rqlite::Value::Bool(value) => Ok(*value),
+                _ => Ok(i64::from_json_value_ref(&v.handle)? != 0),
+            },
+        }
+    }
+
     pub(super) fn double(&self) -> Result<f64, BoxDynError> {
         match self.0 {
             RqliteValueData::Value(v) => f64::from_json_value_ref(&v.handle),

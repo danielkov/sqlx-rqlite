@@ -54,7 +54,7 @@ A simple Cargo dependency would look like this :
 ```toml
 [dependencies]
 sqlx-rqlite = { version = "0.1" }
-sqlx = {  version = "0.7" , default-features = false, features = ["macros", "runtime-tokio", "tls-none"] }
+sqlx = { version = "0.8", default-features = false, features = ["macros", "runtime-tokio", "tls-none"] }
 tokio = { version = "1", features = [ "full" ] }
 ```
 
@@ -111,6 +111,33 @@ async fn main() -> Result<(), sqlx::Error> {
 <br />
 
 To get "datetime" support, you need to enable the feature "chrono".
+
+To use rqlite through `sqlx::Any` on SQLx 0.8+, enable the `any` feature and install the
+driver before creating an `AnyConnection` or `AnyPool`:
+
+```toml
+[dependencies]
+sqlx-rqlite = { version = "0.1", features = ["any"] }
+sqlx = { version = "0.8", default-features = false, features = ["any", "runtime-tokio", "tls-none"] }
+```
+
+```rust
+sqlx::any::install_drivers(&[
+    sqlx_rqlite::any::DRIVER,
+])
+.expect("failed to install sqlx Any drivers");
+```
+
+If you need rqlite alongside other `Any` backends, include every driver you want in the same
+`install_drivers(...)` call. `sqlx::any::install_default_drivers()` cannot be extended after it
+has run.
+
+## Current Limitations
+
+- Transaction APIs are not implemented.
+- `prepare_with()` and `describe()` are not implemented, so compile-time query checking against
+  a live rqlite database is still unavailable.
+- Blob arguments and blob result decoding are not implemented.
 
 <br />
 

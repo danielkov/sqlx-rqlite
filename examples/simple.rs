@@ -7,9 +7,9 @@ use sqlx_rqlite::RqlitePoolOptions;
 // or #[actix_web::main]
 async fn main() -> Result<(), sqlx::Error> {
     let host = if std::env::args().len() > 1 {
-      std::env::args().nth(1).unwrap().to_string()
+        std::env::args().nth(1).unwrap().to_string()
     } else {
-      "locahost".into()
+        "locahost".into()
     };
     // Create a connection pool
     //  for MySQL/MariaDB, use MySqlPoolOptions::new()
@@ -17,7 +17,7 @@ async fn main() -> Result<(), sqlx::Error> {
     //  etc.
     let pool = RqlitePoolOptions::new()
         //.max_connections(5)
-        .connect(&format!("rqlite://{}:4001",host))
+        .connect(&format!("rqlite://{}:4001", host))
         .await?;
     println!("connected");
 
@@ -70,11 +70,11 @@ async fn main() -> Result<(), sqlx::Error> {
         .bind("ha2")
         .execute(&pool)
         .await?;
-    
+
     sqlx::query("DROP _sqlx_rqlite_test_user_")
         .execute(&pool)
         .await?;
-        
+
     println!("finishing");
 
     Ok(())

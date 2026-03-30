@@ -77,7 +77,7 @@ impl Connection for RqliteConnection {
     where
         Self: Sized,
     {
-        Transaction::begin(self)
+        Transaction::begin(self, None)
     }
 
     fn shrink_buffers(&mut self) {

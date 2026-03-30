@@ -62,25 +62,25 @@ impl<Tz: TimeZone> Encode<'_, Rqlite> for DateTime<Tz>
 where
     Tz::Offset: Display,
 {
-    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         Encode::<Rqlite>::encode(self.to_rfc3339_opts(SecondsFormat::AutoSi, false), buf)
     }
 }
 
 impl Encode<'_, Rqlite> for NaiveDateTime {
-    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         Encode::<Rqlite>::encode(self.format("%F %T%.f").to_string(), buf)
     }
 }
 
 impl Encode<'_, Rqlite> for NaiveDate {
-    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         Encode::<Rqlite>::encode(self.format("%F").to_string(), buf)
     }
 }
 
 impl Encode<'_, Rqlite> for NaiveTime {
-    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         Encode::<Rqlite>::encode(self.format("%T%.f").to_string(), buf)
     }
 }

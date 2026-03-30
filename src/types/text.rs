@@ -21,7 +21,7 @@ impl<'q, T> Encode<'q, Rqlite> for Text<T>
 where
     T: Display,
 {
-    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> IsNull {
+    fn encode_by_ref(&self, buf: &mut Vec<rqlite::Value>) -> Result<IsNull, BoxDynError> {
         Encode::<Rqlite>::encode(self.0.to_string(), buf)
     }
 }

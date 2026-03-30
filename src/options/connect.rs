@@ -1,6 +1,6 @@
-use crate::rqlite;
 use crate::connection::RqliteConnection;
 use crate::options::RqliteConnectOptions;
+use crate::rqlite;
 
 use futures_core::future::BoxFuture;
 use log::LevelFilter;
@@ -52,18 +52,18 @@ impl ConnectOptions for RqliteConnectOptions {
         */
         for (key, value) in url.query_pairs().into_iter() {
             match &*key {
-              "ssl"=> {
-                if value == "yes" || value == "1" {
-                  options.scheme=rqlite::Scheme::HTTPS;
+                "ssl" => {
+                    if value == "yes" || value == "1" {
+                        options.scheme = rqlite::Scheme::HTTPS;
+                    }
                 }
-              }
-              "ssl-insecure"=> {
-                if value == "yes" || value == "1" {
-                  options.scheme=rqlite::Scheme::HTTPS;
-                  options.accept_invalid_cert=true;
+                "ssl-insecure" => {
+                    if value == "yes" || value == "1" {
+                        options.scheme = rqlite::Scheme::HTTPS;
+                        options.accept_invalid_cert = true;
+                    }
                 }
-              }
-              _=>{}
+                _ => {}
             }
         }
         Ok(Self { inner: options })
